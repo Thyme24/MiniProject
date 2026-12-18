@@ -1,67 +1,177 @@
-# MUT Shuttle Bus System
+🚌 MUT Shuttle Bus System
 
-React + TypeScript + Vite Shuttle Bus prototype with an Express API for Oracle Database 19c. Passenger and driver sessions use the Oracle API; admin and design/mock flows remain available as before.
+ระบบต้นแบบการจองรถรับ-ส่ง (Shuttle Bus) พัฒนาด้วย React + TypeScript + Vite เชื่อมต่อกับ Express API และฐานข้อมูล Oracle Database 19c โดยรองรับการทำงานสำหรับผู้โดยสาร (Passenger) และคนขับ (Driver) ผ่าน Oracle API อย่างเต็มรูปแบบ รวมถึงระบบผู้ดูแลระบบ (Admin) และโหมดข้อมูลจำลอง (Mock Flow)
 
-## Requirements
+📋 ความต้องการของระบบ (Requirements)
 
-- Node.js and npm
-- Oracle Database 19c access
-- The Oracle `oracledb` Node.js driver (installed with project dependencies)
+Node.js และ npm
 
-## Create the Oracle schema
+การเข้าถึงฐานข้อมูล Oracle Database 19c
 
-1. Confirm that you are connected in SQL Developer to the intended, empty Mini Project schema.
-2. Open the repository's `database.sql` in SQL Developer.
-3. Run the script with **Run Script (F5)** only when setting up a new, empty schema. It creates the tables, constraints, and supporting indexes. The schema is already created in the current Mini Project Oracle database; do not rerun this script there. To update an existing schema from seat-number bookings, run [migrations/002_booking_detail_seat_count.sql](migrations/002_booking_detail_seat_count.sql) once instead.
-4. The script contains no `DROP` statements and does not insert seed rows. Development UI data remains in `src/data/mockDatabase.ts`.
-5. For an existing schema, run [migrations/004_web_visibility_and_admin_updates.sql](migrations/004_web_visibility_and_admin_updates.sql) once to add web-only hide tracking. This does not delete or modify existing booking/master rows.
+ไดรเวอร์ Oracle oracledb สำหรับ Node.js (ติดตั้งให้อัตโนมัติเมื่อรัน npm install)
 
-Route duration is derived by querying `ROUTE` with `ROUTE_STOP` and grouping by route, using `SUM(MINUTES_FROM_PREV)` and `COUNT(ROUTE_STOP_ID)`. No database view is required. Each `BOOKING_DETAIL` row stores the number of seats booked for one trip and route segment; individual seat numbers are not stored. Status code `0` means cancelled and releases that quantity from trip capacity.
+🗄️ การเตรียมฐานข้อมูล (Oracle Schema)
 
-## Configure and start the API
+ตรวจสอบว่าคุณเชื่อมต่อ SQL Developer เข้ากับ Schema ของ Mini Project ที่ยังว่างอยู่
 
-1. Copy `.env.example` to `.env`.
-2. Set `ORACLE_USER`, `ORACLE_PASSWORD`, `ORACLE_CONNECT_STRING`, and `API_PORT` in `.env`. Keep `.env` local and do not commit credentials.
-3. Install dependencies with `npm install`.
-4. Start the Express API with `npm run dev:api`.
-5. Check `http://localhost:<API_PORT>/api/health`. The health route checks Oracle with `SELECT 1 FROM DUAL`.
-6. Start the React UI with `npm run dev`. Vite proxies `/api` to the API port in `.env`.
+เปิดไฟล์ database.sql จากในโปรเจกต์
 
-The backend reads all Oracle connection settings from environment variables and uses an `oracledb` connection pool. Starting the API does not create or seed the schema.
+กด Run Script (F5) (ทำเฉพาะตอนตั้งค่า Schema ใหม่ที่ยังว่างอยู่เท่านั้น) โดยสคริปต์จะสร้างตาราง, Constraints และ Indexes ให้ โดยไม่มีคำสั่ง DROP และไม่มีการใส่ข้อมูลเริ่มต้น (Seed)
 
-## Phase 2 API
+สำหรับ Schema เดิมที่มีอยู่แล้ว ให้รันไฟล์ Migration ตามลำดับ (รันเพียงครั้งเดียว):
 
-All database-backed API routes use Oracle. Route duration is selected directly from `ROUTE` and `ROUTE_STOP`; no view is required.
+migrations/002_booking_detail_seat_count.sql — อัปเดตโครงสร้างจากการจองแบบระบุเลขที่นั่ง เป็นการเก็บจำนวนที่นั่ง
 
-- `POST /api/auth/passenger/login`, `POST /api/auth/driver/login`, `GET /api/auth/me`, `POST /api/auth/logout`
-- `GET /api/routes`, `GET /api/routes/:routeId/stops`, `GET /api/trips`, `GET /api/trips/:tripId/seats`
-- `POST /api/bookings`, `GET /api/bookings/me?filter=upcoming|completed|cancelled`, `POST /api/bookings/:bookingId/cancel`
-- `POST /api/bookings/:bookingId/hide` hides a ticket only for its owner; Oracle booking records remain unchanged.
-- `GET /api/driver/trips`, `GET /api/driver/trips/:tripId/passengers`, `POST /api/driver/trips/:tripId/start`, `POST /api/driver/trips/:tripId/check-in`, `POST /api/driver/trips/:tripId/alight`, `POST /api/driver/trips/:tripId/finish`
-- Admin master create/update, permission and trip-status mutations are persisted through `/api/admin/*`. Web hide operations create visibility markers; they do not physically delete or alter the underlying Oracle record.
+migrations/004_web_visibility_and_admin_updates.sql — เพิ่มระบบซ่อนรายการบนเว็บ (Web-only hide tracking) โดยไม่ลบหรือแก้ไขข้อมูลจริงใน Oracle
 
-Use the returned bearer token in the `Authorization` header for booking and driver routes. Sessions are held in API memory for 12 hours and are invalidated when the API restarts. Driver routes re-check the dynamic `ROLE_PERMISSION` entry for screen code `8820` and require edit permission for trip mutations.
+หมายเหตุเกี่ยวกับโครงสร้างข้อมูล:
 
-Login verifies `PASSWORD_HASH` values in the format `scrypt$16384$8$1$<salt-base64url>$<key-base64url>`. The backend provides a built-in scrypt hash helper; no plaintext password is stored or returned. Booking requests accept `pickup_route_stop_id` and `dropoff_route_stop_id` so repeated stops on a route are unambiguous. Each booking detail row stores a seat count from 1 to 4; the API enforces that limit, the 20-minute pickup cutoff, route order, and trip capacity while locking the trip row.
+ระยะเวลาเส้นทาง: คำนวณจากการ Query ตาราง ROUTE ร่วมกับ ROUTE_STOP โดยใช้ SUM(MINUTES_FROM_PREV) และ COUNT(ROUTE_STOP_ID) (ไม่จำเป็นต้องสร้าง View)
 
-Passenger and driver UI flows use these Oracle-backed endpoints after API login. UI state is adapted to the existing components, and the original mock/admin flows remain available. Driver stop summaries calculate scheduled alightings from booking drop-off stops; the schema has no separate event for recording a passenger physically getting off. Passenger QR codes contain the API-issued booking code. Drivers can scan them with a camera, or enter the booking code manually if camera access is unavailable. Camera access requires a secure browser context (HTTPS or localhost) and user permission.
+การจอง (BOOKING_DETAIL): เก็บเป็นจำนวนที่นั่งต่อรอบและช่วงเส้นทาง (ไม่เก็บเลขที่นั่งรายบุคคล) โดยสถานะ 0 หมายถึงยกเลิกและคืนที่นั่งกลับสู่ความจุของรอบนั้น
 
-## Development seed and end-to-end flow
+⚙️ การตั้งค่าและเริ่มต้นใช้งาน (Setup & Start)
 
-Development seed rows are synthetic and are kept out of `database.sql`. Set `DEV_SEED_PASSWORD` to a private value of at least 12 characters in the ignored local `.env`, then run `npm run seed:dev`. The seed script uses the same scrypt helper as login and stores only the resulting hash. It creates or refreshes only its named development fixtures with `MERGE` and insert-if-absent statements; it does not drop tables or delete rows.
+คัดลอกไฟล์ .env.example แล้วเปลี่ยนชื่อเป็น .env
 
-To populate the booking calendar with sample service, run `npm run seed:booking-demo` after `npm run seed:dev`. It creates three sample routes and recurring departures from the database's current date through the 5th of next month, reusing an active employee and vehicle. It is safe to rerun; it only removes unbooked demo trips outside that date range. The passenger date picker is limited to the same range. The trips and route data are synthetic examples and should be replaced with the university's approved timetable before production use.
+กำหนดค่าตัวแปรสภาพแวดล้อมใน .env (ห้าม Commit ไฟล์นี้ขึ้น Git):
 
-To extend the recurring trip schedule, run `npm run seed:trips`. It copies the schedule pattern (routes, departure times, driver rotation, and vehicle rotation) from the busiest day in the last 7 days, then fills every day from tomorrow through the 9th of the current month. Pass a `YYYY-MM-DD` argument to change the end date, for example `npx tsx scripts/seed-trip-schedule.ts 2026-10-09`. Trips that already exist are skipped and the driver/vehicle conflicts are checked before each insert, so the script is safe to rerun.
+ORACLE_USER
 
-Development usernames are `dev.passenger@example.test`, `dev.driver@example.test`, and `dev.admin@example.test`. Use the value you set in `DEV_SEED_PASSWORD` in the login form. The development seed grants the admin fixture edit permission for employee, position, and department masters. In API mode the admin create/update/hide and trip-status actions are persisted to Oracle. The development trip is scheduled for the next day at 09:00, so the 20-minute booking cutoff can be tested. Start `npm run dev:api` and `npm run dev` in separate terminals before signing in.
+ORACLE_PASSWORD
 
-To verify QR encode/decode and the Oracle check-in lifecycle, start the API and run `npm run test:e2e:dev`. The test creates and cancels synthetic development bookings, checks invalid and repeated QR payloads, and closes its test trip.
+ORACLE_CONNECT_STRING
 
-## Checks
+API_PORT
 
-- `npm run lint` — TypeScript check for the app.
-- `npm run build` — Vite production build.
-- `npm run build:api` — TypeScript check for the API.
+ติดตั้ง Dependencies:
 
-Camera QR scanning and database-backed reports remain future work. UI-facing models are retained for mock compatibility; Oracle persistence record types are declared separately in `src/types/schema.ts`.
+npm install
+
+
+
+รัน Express API (ใน Terminal ที่ 1):
+
+npm run dev:api
+
+
+
+ตรวจสอบการทำงานได้ที่ http://localhost:<API_PORT>/api/health (ระบบจะทดสอบด้วยคำสั่ง SELECT 1 FROM DUAL)
+
+รัน React UI (ใน Terminal ที่ 2):
+
+npm run dev
+
+
+
+(Vite จะทำการ Proxy /api ไปยังพอร์ตที่ตั้งไว้ใน .env โดยอัตโนมัติ)
+
+🔌 API Endpoints (Phase 2)
+
+API ทั้งหมดที่เชื่อมต่อฐานข้อมูลทำงานผ่าน Oracle และใช้ Bearer Token ใน Authorization Header (Session เก็บไว้ในหน่วยความจำ 12 ชั่วโมง และจะถูกรีเซ็ตเมื่อ API รีสตาร์ท)
+
+การยืนยันตัวตน (Authentication)
+
+POST /api/auth/passenger/login — เข้าสู่ระบบสำหรับผู้โดยสาร
+
+POST /api/auth/driver/login — เข้าสู่ระบบสำหรับคนขับ
+
+GET /api/auth/me — ตรวจสอบข้อมูลผู้ใช้ปัจจุบัน
+
+POST /api/auth/logout — ออกจากระบบ
+
+เส้นทางและรอบรถ (Routes & Trips)
+
+GET /api/routes — ดึงข้อมูลเส้นทางทั้งหมด
+
+GET /api/routes/:routeId/stops — ดึงจุดจอดของเส้นทาง
+
+GET /api/trips — ดึงรอบรถที่เปิดให้บริการ
+
+GET /api/trips/:tripId/seats — ตรวจสอบที่นั่งคงเหลือของรอบรถ
+
+การจองตั๋ว (Bookings)
+
+POST /api/bookings — สร้างการจองใหม่ (ส่ง pickup_route_stop_id และ dropoff_route_stop_id เพื่อความชัดเจนหากมีจุดจอดซ้ำ)
+
+GET /api/bookings/me?filter=upcoming|completed|cancelled — ดูรายการจองของผู้ใช้
+
+POST /api/bookings/:bookingId/cancel — ยกเลิกการจอง
+
+POST /api/bookings/:bookingId/hide — ซ่อนตั๋วเฉพาะฝั่งผู้ใช้ (ข้อมูลจริงใน Oracle ยังคงอยู่)
+
+สำหรับคนขับ (Driver)
+
+ต้องมีสิทธิ์แก้ไขใน ROLE_PERMISSION สำหรับรหัสหน้าจอ 8820
+
+GET /api/driver/trips — ดูรอบรถที่ได้รับมอบหมาย
+
+GET /api/driver/trips/:tripId/passengers — ดูรายชื่อผู้โดยสารในรอบรถ
+
+POST /api/driver/trips/:tripId/start — เริ่มออกเดินทาง
+
+POST /api/driver/trips/:tripId/check-in — เช็กอินผู้โดยสาร (รองรับสแกน QR Code หรือกรอกรหัสจองด้วยตนเอง)
+
+POST /api/driver/trips/:tripId/alight — บันทึกผู้โดยสารลงรถ
+
+POST /api/driver/trips/:tripId/finish — สิ้นสุดรอบการเดินรถ
+
+สำหรับผู้ดูแลระบบ (Admin)
+
+/api/admin/* — จัดการข้อมูลหลัก (Create/Update), สิทธิ์การใช้งาน และเปลี่ยนสถานะรอบรถ (การซ่อนข้อมูลบนเว็บจะไม่ลบข้อมูลจริงใน Oracle)
+
+กฎทางธุรกิจและความปลอดภัย:
+
+รหัสผ่าน: เข้ารหัสและตรวจสอบด้วย scrypt$16384$8$1$<salt>$<key> ไม่มีการเก็บหรือส่งคืนรหัสผ่านแบบ Plaintext
+
+เงื่อนไขการจอง: จองได้ 1–4 ที่นั่งต่อรายการ, มีเวลาปิดรับจอง 20 นาทีก่อนเวลารับ, ตรวจสอบลำดับจุดจอด และล็อกแถวข้อมูลรอบรถขณะตัดที่นั่ง
+
+🧪 ข้อมูลจำลองและการทดสอบ (Development Seed & E2E)
+
+กำหนดค่า DEV_SEED_PASSWORD (ความยาวอย่างน้อย 12 ตัวอักษร) ในไฟล์ .env จากนั้นใช้งานสคริปต์ต่อไปนี้:
+
+คำสั่ง
+
+รายละเอียด
+
+npm run seed:dev
+
+สร้างบัญชีและข้อมูลจำลองสำหรับพัฒนา (ใช้ MERGE ปลอดภัยต่อการรันซ้ำ)
+
+npm run seed:booking-demo
+
+สร้างรอบรถและเส้นทางตัวอย่าง 3 เส้นทาง ตั้งแต่วันนี้ถึงวันที่ 5 ของเดือนถัดไป
+
+npm run seed:trips
+
+คัดลอกรูปแบบตารางเดินรถจากวันที่ยุ่งที่สุดใน 7 วันที่ผ่านมา เพื่อเติมรอบรถล่วงหน้า (ระบุวันที่สิ้นสุดได้ เช่น npx tsx scripts/seed-trip-schedule.ts 2026-10-09)
+
+npm run test:e2e:dev
+
+ทดสอบระบบสร้าง/อ่าน QR Code และวงจรการเช็กอินกับฐานข้อมูลจริง (ต้องเปิด API ไว้ก่อน)
+
+บัญชีผู้ใช้สำหรับทดสอบ (Development Accounts)
+
+(ใช้รหัสผ่านที่ตั้งไว้ใน DEV_SEED_PASSWORD)
+
+ผู้โดยสาร: dev.passenger@example.test
+
+คนขับ: dev.driver@example.test
+
+ผู้ดูแลระบบ: dev.admin@example.test
+
+✅ การตรวจสอบโค้ด (Checks)
+
+npm run lint — ตรวจสอบ TypeScript ของฝั่งแอปพลิเคชัน (UI)
+
+npm run build — Build ฝั่ง Frontend ด้วย Vite
+
+npm run build:api — ตรวจสอบ TypeScript ของฝั่ง API
+
+ข้อจำกัดและแผนในอนาคต:
+
+การสแกน QR Code ผ่านกล้องต้องใช้งานบน HTTPS หรือ localhost เท่านั้น
+
+ระบบรายงานที่ดึงจากฐานข้อมูลจริงและฟีเจอร์สแกนกล้องขั้นสูงยังอยู่ในแผนการพัฒนาต่อยอด
+
+ข้อมูล UI Mock เดิมยังคงอยู่ที่ src/data/mockDatabase.ts และ Type ของ Oracle อยู่ที่ src/types/schema.ts
